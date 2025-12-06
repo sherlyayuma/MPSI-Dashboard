@@ -1,9 +1,10 @@
+import cors from 'cors';
 import 'dotenv/config';
 import express from 'express';
-import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
+import expensesRouter from './routes/expenses.js';
 import ordersRouter from './routes/orders.js';
 import productsRouter from './routes/products.js';
 
@@ -18,12 +19,7 @@ const __dirname = path.dirname(__filename);
 app.use(cors());
 app.use(express.json());
 
-// =======================================================
-// === SERVE STATIC UPLOADS (AGAR GAMBAR PRODUK TAMPIL) ===
-// =======================================================
 
-// Asumsi: index.js berada di C:\Users\LENOVO\...\backend\src
-// projectRoot menunjuk ke C:\Users\LENOVO\...\backend
 const projectRoot = path.join(__dirname, '..'); 
 
 // Tentukan Path Absolut ke folder 'uploads' di root proyek
@@ -49,6 +45,7 @@ app.get('/', (_req, res) => {
 // === API ROUTES ===
 app.use('/api/orders', ordersRouter);
 app.use('/api/products', productsRouter);
+app.use('/api/expenses', expensesRouter);
 
 // === ERROR HANDLER ===
 app.use((err, _req, res, _next) => {

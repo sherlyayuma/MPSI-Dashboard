@@ -9,7 +9,6 @@ function ProductsPage() {
   const [newPrice, setNewPrice] = useState('')
   const [newImageFile, setNewImageFile] = useState(null)
   const [newDescription, setNewDescription] = useState('') 
-  const [newStock, setNewStock] = useState(0) 
 
 
   const formatPrice = (price) => {
@@ -57,11 +56,6 @@ function ProductsPage() {
       return
     }
     
-    const stock = Number(newStock)
-    if (Number.isNaN(stock)) {
-        window.alert('Stok tidak valid')
-        return
-    }
 
     try {
       setError('')
@@ -92,7 +86,6 @@ function ProductsPage() {
           description: newDescription, 
           category: newCategory,
           price,
-          stock: stock, 
           status: 'active',
           imageUrl
         }),
@@ -111,7 +104,6 @@ function ProductsPage() {
       setNewPrice('')
       setNewImageFile(null)
       setNewDescription('') 
-      setNewStock(0) 
     } catch (err) {
       console.error(err)
       setError(err.message || 'Terjadi kesalahan saat menambah produk')
@@ -132,12 +124,6 @@ function ProductsPage() {
     
     // Prompt untuk Deskripsi dan Stok
     const newDescription = window.prompt('Deskripsi produk:', product.description || '')
-    const newStockStr = window.prompt('Stok produk (angka):', String(product.stock || 0))
-    const newStock = Number(newStockStr)
-    if (Number.isNaN(newStock)) {
-        window.alert('Stok tidak valid')
-        return
-    }
 
 
     try {
@@ -148,8 +134,7 @@ function ProductsPage() {
         body: JSON.stringify({ 
             name: newName, 
             price: newPrice,
-            description: newDescription, 
-            stock: newStock 
+            description: newDescription 
         }),
       })
 
@@ -172,9 +157,9 @@ function ProductsPage() {
       <form
         onSubmit={handleAddProduct}
         // Menggunakan grid 5 kolom untuk baris pertama
-        className="mb-6 grid grid-cols-1 md:grid-cols-5 gap-3 items-end bg-white shadow rounded-xl p-4" 
+        className="mb-6 grid grid-cols-1 md:grid-cols-4 gap-3 items-end bg-white shadow rounded-xl p-4" 
       >
-        {/* ------------------ BARIS 1: NAMA, KATEGORI, HARGA, STOK, GAMBAR ------------------ */}
+        {/* ------------------ BARIS 1: NAMA, KATEGORI, HARGA, GAMBAR ------------------ */}
         <div>
           <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="product-name">
             Nama Produk
@@ -216,22 +201,6 @@ function ProductsPage() {
           />
         </div>
         
-        {/* --- INPUT STOK --- */}
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="product-stock">
-            Stok
-          </label>
-          <input
-            id="product-stock"
-            type="number"
-            min="0"
-            value={newStock}
-            onChange={(e) => setNewStock(Number(e.target.value))}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-pink-400"
-            placeholder="0"
-          />
-        </div>
-        
         <div>
           <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="product-image">
             Gambar (dari device)
@@ -250,7 +219,7 @@ function ProductsPage() {
         
         {/* ------------------ BARIS 2: DESKRIPSI DAN TOMBOL SUBMIT ------------------ */}
         {/* Input Deskripsi mengambil 4 kolom lebar (md:col-span-4) */}
-        <div className="md:col-span-4">
+        <div className="md:col-span-3">
           <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="product-description">
             Deskripsi Produk
           </label>
@@ -296,10 +265,6 @@ function ProductsPage() {
             {/* Menampilkan kategori (jika ada) */}
             {product.category && <p className="text-sm text-pink-600 font-semibold">{product.category}</p>}
             {product.description && <p className="text-gray-600 text-sm mt-1">{product.description}</p>}
-            {/* Menampilkan Stok */}
-            {product.stock !== null && product.stock !== undefined && (
-                <p className="text-gray-500 text-xs mt-1">Stok: {product.stock}</p>
-            )}
             <p className="text-pink-600 font-bold mt-2">{formatPrice(product.price)}</p>
             <button
               type="button"

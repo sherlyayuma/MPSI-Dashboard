@@ -1,15 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import './App.css'
 import Sidebar from './components/Sidebar'
 import DashboardPage from './pages/DashboardPage'
+import ExpensesPage from './pages/ExpensesPage'
+import LogoutPage from './pages/LogoutPage'
 import OrdersPage from './pages/OrdersPage'
 import ProductsPage from './pages/ProductsPage'
-import StockPage from './pages/StockPage'
-import ExpensesPage from './pages/ExpensesPage'
-import ReportsPage from './pages/ReportsPage'
 import ProfilePage from './pages/ProfilePage'
+import ReportsPage from './pages/ReportsPage'
 import SettingsPage from './pages/SettingsPage'
-import LogoutPage from './pages/LogoutPage'
+import StockPage from './pages/StockPage'
 
 function App() {
   const [currentPage, setCurrentPage] = useState('dashboard')
@@ -17,33 +17,33 @@ function App() {
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState('')
 
-  useEffect(() => {
-    const fetchSummary = async () => {
-      try {
-        setSummaryLoading(true)
-        setSummaryError('')
+  const fetchSummary = useCallback(async () => {
+    try {
+      setSummaryLoading(true)
+      setSummaryError('')
 
-        const response = await fetch('/api/orders/summary')
-        if (!response.ok) {
-          throw new Error('Gagal mengambil ringkasan orders dari server')
-        }
-
-        const data = await response.json()
-        setSummary(data)
-      } catch (err) {
-        console.error(err)
-        setSummaryError(err.message || 'Terjadi kesalahan saat memuat ringkasan orders')
-      } finally {
-        setSummaryLoading(false)
+      const response = await fetch('/api/orders/summary')
+      if (!response.ok) {
+        throw new Error('Gagal mengambil ringkasan orders dari server')
       }
-    }
 
+      const data = await response.json()
+      setSummary(data)
+    } catch (err) {
+      console.error(err)
+      setSummaryError(err.message || 'Terjadi kesalahan saat memuat ringkasan orders')
+    } finally {
+      setSummaryLoading(false)
+    }
+  }, [setSummary, setSummaryLoading, setSummaryError])
+
+  useEffect(() => {
     fetchSummary()
-  }, [])
+  }, [fetchSummary])
 
   const renderPage = () => {
     if (currentPage === 'profile') return <ProfilePage />
-    if (currentPage === 'orders') return <OrdersPage />
+    if (currentPage === 'orders') return <OrdersPage fetchSummary={fetchSummary} />
     if (currentPage === 'products') return <ProductsPage />
     if (currentPage === 'stock') return <StockPage />
     if (currentPage === 'expenses') return <ExpensesPage />

@@ -26,21 +26,22 @@ router.get('/', async (req, res) => {
   }
 })
 
-// PATCH /api/orders/:id/complete - mark order as completed
-router.patch('/:id/complete', async (req, res) => {
+// PATCH /api/orders/:id - update order status
+router.patch('/:id', async (req, res) => {
   const { id } = req.params
+  const { status } = req.body
 
   try {
     const [result] = await pool.query(
-      'UPDATE orders SET status = ? WHERE id = ? AND status = ? LIMIT 1',
-      ['completed', id, 'pending'],
+      'UPDATE orders SET status = ? WHERE id = ? LIMIT 1',
+      [status, id],
     )
 
     if (result.affectedRows === 0) {
-      return res.status(404).json({ message: 'Order not found or not pending' })
+      return res.status(404).json({ message: 'Order not found' })
     }
 
-    res.json({ message: 'Order marked as completed' })
+    res.json({ message: `Order status updated to ${status}` })
   } catch (err) {
     console.error('Error updating order', err)
     res.status(500).json({ message: 'Failed to update order' })
@@ -70,6 +71,56 @@ router.get('/summary', async (_req, res) => {
   } catch (err) {
     console.error('Error fetching orders summary', err)
     res.status(500).json({ message: 'Failed to fetch orders summary' })
+  }
+})
+
+// POST /api/orders - create new order
+router.post('/', async (req, res) => {
+  try {
+    const { customer_name, product_name, total_amount, status = 'pending' } = req.body
+
+    if (!customer_name || !product_name || !total_amount) {
+      return res.status(400).json({ message: 'Customer name, product name, and total amount are required' })
+    }
+
+    const [result] = await pool.query(
+      'INSERT INTO orders (customer_name, product_name, total_amount, status) VALUES (?, ?, ?, ?)',
+      [customer_name, product_name, total_amount, status],
+    )
+
+    const newOrderId = result.insertId
+
+    // === DECREMENT PRODUCT STOCK ===
+    if (product_name) {
+      // Find the product and decrement its stock
+      const [products] = await pool.query('SELECT id, stock FROM products WHERE name = ?', [product_name])
+      if (products.length > 0) {
+        const product = products[0]
+        const newStock = Math.max(0, product.stock - 1) // Ensure stock doesn't go below 0
+        await pool.query('UPDATE products SET stock = ? WHERE id = ?', [newStock, product.id])
+      }
+    }
+    // ===============================
+
+    // Fetch the newly created order to return it
+    const [rows] = await pool.query(
+      'SELECT id, customer_name, product_name, status, total_amount, created_at FROM orders WHERE id = ?',
+      [newOrderId],
+    )
+
+    const newOrder = rows[0]
+
+    res.status(201).json({
+      id: newOrder.id,
+      customer: newOrder.customer_name,
+      product: newOrder.product_name,
+      status: newOrder.status,
+      total: newOrder.total_amount,
+      createdAt: newOrder.created_at,
+    })
+  } catch (err) {
+    console.error('Error creating order', err)
+    res.status(500).json({ message: 'Failed to create order' })
   }
 })
 

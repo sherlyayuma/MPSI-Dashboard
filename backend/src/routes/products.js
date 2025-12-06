@@ -1,7 +1,7 @@
 import { Router } from 'express'
+import fs from 'fs'
 import multer from 'multer'
 import path from 'path'
-import fs from 'fs'
 import { pool } from '../db.js'
 
 const router = Router()
