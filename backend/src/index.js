@@ -3,10 +3,12 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { seedDatabase } from './seed.js'; // Import seedDatabase
 
 import expensesRouter from './routes/expenses.js';
 import ordersRouter from './routes/orders.js';
 import productsRouter from './routes/products.js';
+import rawMaterialsRouter from './routes/rawMaterials.js';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -46,6 +48,7 @@ app.get('/', (_req, res) => {
 app.use('/api/orders', ordersRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/expenses', expensesRouter);
+app.use('/api/raw-materials', rawMaterialsRouter);
 
 // === ERROR HANDLER ===
 app.use((err, _req, res, _next) => {
@@ -54,6 +57,11 @@ app.use((err, _req, res, _next) => {
 });
 
 // === RUN SERVER ===
-app.listen(PORT, () => {
-  console.log(`Backend API running on http://localhost:${PORT}`);
-})
+async function startServer() {
+  await seedDatabase(); // Run seeding before starting the server
+  app.listen(PORT, () => {
+    console.log(`Backend API running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

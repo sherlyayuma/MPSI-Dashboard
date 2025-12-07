@@ -22,6 +22,16 @@ const storage = multer.diskStorage({
 })
 const upload = multer({ storage })
 
+// SQL to create product_raw_materials table (execute this once in your database)
+// CREATE TABLE product_raw_materials (
+//     product_id INT NOT NULL,
+//     raw_material_id INT NOT NULL,
+//     quantity_used INT NOT NULL,
+//     PRIMARY KEY (product_id, raw_material_id),
+//     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+//     FOREIGN KEY (raw_material_id) REFERENCES raw_materials(id) ON DELETE CASCADE
+// );
+
 // helper: build absolute backend URL (can override with BACKEND_URL env)
 function backendBaseUrl(req) {
   // jika proxy atau env menyediakan BASE, gunakan itu agar url tidak hardcode
@@ -42,14 +52,71 @@ router.post('/upload-image', upload.single('image'), (req, res) => {
   res.status(201).json({ imageUrl: fullUrl })
 })
 
-// get all products (normalize imageUrl -> full url if startsWith /uploads)
-router.get('/', async (_req, res) => {
+// Get best-selling products
+router.get('/bestselling', async (req, res) => {
   try {
-    const [rows] = await pool.query(`
+    const [rows] = await pool.query(
+      `SELECT p.id, p.name, p.image_url AS imageUrl, p.price, SUM(oi.quantity) AS order_count
+       FROM products p
+       JOIN order_items oi ON p.id = oi.product_id
+       GROUP BY p.id, p.name, p.image_url, p.price
+       ORDER BY order_count DESC
+       LIMIT 3`
+    );
+
+    const normalized = rows.map(r => {
+      let imageUrl = r.imageUrl || null
+      if (imageUrl && imageUrl.startsWith('/uploads')) {
+        const base = process.env.BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`
+        imageUrl = `${base}${imageUrl}`
+      } else if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
+        const base = process.env.BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`
+        imageUrl = `${base}/${imageUrl}`
+      }
+      return {
+        id: r.id,
+        name: r.name,
+        imageUrl,
+        price: Number(r.price),
+        order_count: Number(r.order_count),
+      }
+    })
+
+    res.json(normalized);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Failed to fetch best-selling products' });
+  }
+});
+
+// get all products (normalize imageUrl -> full url if startsWith /uploads)
+router.get('/', async (req, res) => {
+  try {
+    const { name, category } = req.query;
+    let query = `
       SELECT id, name, description, category, price,
-      image_url AS imageUrl, status, stock
-      FROM products ORDER BY created_at DESC
-    `)
+      image_url AS imageUrl, status, available_stock
+      FROM products
+    `;
+    const queryParams = [];
+    const conditions = [];
+
+    if (name) {
+      conditions.push('name LIKE ?');
+      queryParams.push(`%${name}%`);
+    }
+    if (category) {
+      conditions.push('category LIKE ?');
+      queryParams.push(`%${category}%`);
+    }
+
+    if (conditions.length > 0) {
+      query += ` WHERE ${conditions.join(' AND ')}`;
+    }
+
+    query += ` ORDER BY created_at DESC`;
+
+    const [rows] = await pool.query(query, queryParams);
 
     // normalisasi: jika imageUrl null atau relatif, ubah jadi full URL
     const normalized = rows.map(r => {
@@ -71,7 +138,7 @@ router.get('/', async (_req, res) => {
         price: r.price != null ? Number(r.price) : 0,
         imageUrl,
         status: r.status || 'inactive',
-        stock: r.stock != null ? Number(r.stock) : 0
+        available_stock: r.available_stock != null ? Number(r.available_stock) : 0
       }
     })
 
@@ -82,59 +149,90 @@ router.get('/', async (_req, res) => {
   }
 })
 
-// create product: jika imageUrl relatif (startsWith /uploads) ubah jadi full URL saat menyimpan
 router.post('/', async (req, res) => {
-  try {
-    const {
-      name,
-      description = '',
-      category = '',
-      price = 0,
-      imageUrl = null,
-      status = 'active',
-      stock = 0
-    } = req.body
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
 
-    if (!name) return res.status(400).json({ message: 'Name is required' })
+        const {
+            name,
+            description = '',
+            category = '',
+            price = 0,
+            imageUrl = null,
+            status = 'active',
+            available_stock = 0,
+            materials = [] // Array of { raw_material_id, quantity_used }
+        } = req.body;
 
-    // jika imageUrl relatif /uploads/..., simpan relative path or full URL as you want.
-    // disini kita simpan full URL agar frontend gampang menampilkan.
-    let storedImageUrl = imageUrl
-    if (storedImageUrl && storedImageUrl.startsWith('/uploads')) {
-      const base = process.env.BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`
-      storedImageUrl = `${base}${storedImageUrl}`
+        if (!name) return res.status(400).json({ message: 'Name is required' });
+
+        let storedImageUrl = imageUrl;
+        if (storedImageUrl && storedImageUrl.startsWith('/uploads')) {
+            const base = process.env.BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`;
+            storedImageUrl = `${base}${storedImageUrl}`;
+        }
+
+        const [result] = await connection.query(
+            `INSERT INTO products
+             (name, description, category, price, image_url, status, available_stock)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [name, description, category, price, storedImageUrl, status, available_stock]
+        );
+
+        const productId = result.insertId;
+
+        for (const material of materials) {
+            const { raw_material_id, quantity_used } = material;
+            if (!raw_material_id || !quantity_used) {
+                console.warn('Skipping invalid material data:', material);
+                continue; // Skip this material if data is invalid
+            }
+
+            console.log(`Processing material - ID: ${raw_material_id}, Quantity Used: ${quantity_used}`);
+
+            // Insert into product_raw_materials
+            await connection.query(
+                'INSERT INTO product_raw_materials (product_id, raw_material_id, quantity_used) VALUES (?, ?, ?)',
+                [productId, raw_material_id, quantity_used]
+            );
+
+            // Update raw_materials stock
+            const [updateResult] = await connection.query(
+                'UPDATE raw_materials SET total_stock = total_stock - ? WHERE id = ?',
+                [quantity_used, raw_material_id]
+            );
+            console.log(`Raw material ${raw_material_id} updated. Affected rows: ${updateResult.affectedRows}`);
+        }
+
+        await connection.commit();
+
+        const [rows] = await pool.query(
+            `SELECT id, name, description, category, price,
+            image_url AS imageUrl, status, available_stock FROM products WHERE id = ?`,
+            [productId]
+        );
+
+        const r = rows[0];
+        let returnedImageUrl = r.imageUrl || null;
+        if (returnedImageUrl && returnedImageUrl.startsWith('/uploads')) {
+            const base = process.env.BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`;
+            returnedImageUrl = `${base}${returnedImageUrl}`;
+        }
+
+        res.status(201).json({
+            ...r,
+            imageUrl: returnedImageUrl,
+            available_stock: r.available_stock
+        });
+    } catch (err) {
+        await connection.rollback();
+        console.error(err);
+        res.status(500).json({ message: 'Failed to create product', error: err.message });
+    } finally {
+        connection.release();
     }
-
-    const [result] = await pool.query(
-      `INSERT INTO products 
-         (name, description, category, price, image_url, status, stock)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [name, description, category, price, storedImageUrl, status, stock]
-    )
-
-    const [rows] = await pool.query(
-      `SELECT id, name, description, category, price,
-      image_url AS imageUrl, status, stock FROM products WHERE id = ?`,
-      [result.insertId]
-    )
-
-    // normalize returned row image url if needed
-    const r = rows[0]
-    let returnedImageUrl = r.imageUrl || null
-    if (returnedImageUrl && returnedImageUrl.startsWith('/uploads')) {
-      const base = process.env.BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`
-      returnedImageUrl = `${base}${returnedImageUrl}`
-    }
-
-    res.status(201).json({
-      ...r,
-      imageUrl: returnedImageUrl
-    })
-  } catch (err) {
-    console.error(err)
-    res.status(500).json({ message: 'Failed to create product' })
-  }
-})
+});
 
 router.patch('/:id', async (req, res) => {
   try {
@@ -147,7 +245,8 @@ router.patch('/:id', async (req, res) => {
       price: 'price',
       imageUrl: 'image_url',
       status: 'status',
-      stock: 'stock'
+      stock: 'stock',
+      available_stock: 'available_stock'
     }
 
     const fields = []
@@ -177,7 +276,7 @@ router.patch('/:id', async (req, res) => {
 
     const [rows] = await pool.query(
       `SELECT id, name, description, category, price,
-      image_url AS imageUrl, status, stock FROM products WHERE id = ?`,
+      image_url AS imageUrl, status, stock, available_stock FROM products WHERE id = ?`,
       [id]
     )
 
@@ -195,5 +294,21 @@ router.patch('/:id', async (req, res) => {
     res.status(500).json({ message: 'Failed to update product' })
   }
 })
+
+router.delete('/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const [result] = await pool.query('DELETE FROM products WHERE id = ?', [id]);
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: 'Product not found' });
+    }
+
+    res.json({ message: 'Product deleted successfully' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Failed to delete product' });
+  }
+});
 
 export default router

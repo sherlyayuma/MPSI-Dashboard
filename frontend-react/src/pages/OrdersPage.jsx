@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 
-function OrdersPage({ fetchSummary }) {
+function OrdersPage({ summary, summaryLoading, summaryError, refetchSummary }) {
   const [filterStatus, setFilterStatus] = useState('all')
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(false)
@@ -11,6 +11,7 @@ function OrdersPage({ fetchSummary }) {
   const [productsList, setProductsList] = useState([])
   const [productsLoading, setProductsLoading] = useState(false)
   const [productsError, setProductsError] = useState('')
+
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -34,7 +35,7 @@ function OrdersPage({ fetchSummary }) {
             return {
               id: order.id,
               customer: order.customer_name ?? order.customer ?? 'Unknown',
-              product: order.product_name ?? order.product ?? '-',
+              products: order.products || [], // Correctly map the products array
               status: order.status ?? 'pending',
               total:
                 rawTotal && !Number.isNaN(rawTotal)
@@ -107,7 +108,8 @@ function OrdersPage({ fetchSummary }) {
       if (!response.ok) {
         throw new Error('Gagal mengupdate status order di server')
       }
-      fetchSummary()
+      refetchSummary() // Re-fetch summary after successful update
+      // Removed fetchSummary() call, as parent (App.jsx) is responsible for refetching summary.
       // If backend update is successful, no need to revert frontend state
     } catch (err) {
       console.error(err)
@@ -135,23 +137,7 @@ function OrdersPage({ fetchSummary }) {
       const method = isEditMode ? 'PATCH' : 'POST'
       const url = isEditMode ? `/api/orders/${orderData.id}` : '/api/orders'
 
-      // Decrement stock for the ordered product
-      if (!isEditMode && orderData.product_name) {
-        const product = productsList.find(p => p.name === orderData.product_name)
-        if (product && product.stock > 0) {
-          await fetch(`/api/products/${product.id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ stock: product.stock - 1 }),
-          })
-          // Optimistically update stock in frontend as well
-          setProductsList(prev => prev.map(p => p.id === product.id ? { ...p, stock: p.stock - 1 } : p))
-        } else if (product && product.stock <= 0) {
-          window.alert(`Stok untuk produk ${product.name} habis. Pesanan tidak dapat ditambahkan.`);
-          return; // Stop order creation if out of stock
-        }
-      }
-
+      // No longer decrement stock here, as it's handled by the backend after order creation
       const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
@@ -159,7 +145,7 @@ function OrdersPage({ fetchSummary }) {
       })
 
       if (!response.ok) {
-        throw new Error(`Gagal ${isEditMode ? 'mengupdate' : 'menambah'} order`)
+        throw new Error(`Gagal ${isEditMode ? 'memperbarui' : 'menambahkan'} order`);
       }
 
       const resultOrder = await response.json()
@@ -173,7 +159,8 @@ function OrdersPage({ fetchSummary }) {
       )
       setIsModalOpen(false)
       fetchOrders() // Refresh the orders list
-      fetchSummary() // Refresh the summary
+      refetchSummary() // Re-fetch summary after successful order creation/update
+      // Removed fetchSummary() call, as parent (App.jsx) is responsible for refetching summary.
     } catch (err) {
       console.error(err)
       setError(err.message || 'Terjadi kesalahan saat memproses order')
@@ -182,11 +169,31 @@ function OrdersPage({ fetchSummary }) {
 
   const OrderFormModal = ({ isOpen, onClose, onSubmit, order, productsList, productsLoading, productsError }) => {
     const [customerName, setCustomerName] = useState(order?.customer || '')
-    const [productName, setProductName] = useState(order?.product || '')
     const [status, setStatus] = useState(order?.status || 'pending')
-    const [totalAmount, setTotalAmount] = useState(order?.total?.replace(/[Rp.,\s]/g, '') || '0')
+    const [selectedProducts, setSelectedProducts] = useState(order?.products?.map(p => ({ productId: p.product_id, quantity: p.quantity })) || [{ productId: '', quantity: 1 }])
 
     const ORDER_STATUSES = ['pending', 'completed', 'cancelled']
+
+    const handleProductChange = (index, productId) => {
+      const newSelectedProducts = [...selectedProducts]
+      newSelectedProducts[index].productId = productId
+      setSelectedProducts(newSelectedProducts)
+    }
+
+    const handleQuantityChange = (index, quantity) => {
+      const newSelectedProducts = [...selectedProducts]
+      newSelectedProducts[index].quantity = Math.max(1, Number(quantity))
+      setSelectedProducts(newSelectedProducts)
+    }
+
+    const handleAddProductField = () => {
+      setSelectedProducts([...selectedProducts, { productId: '', quantity: 1 }])
+    }
+
+    const handleRemoveProductField = (index) => {
+      const newSelectedProducts = selectedProducts.filter((_, i) => i !== index)
+      setSelectedProducts(newSelectedProducts)
+    }
 
     if (!isOpen) return null
 
@@ -194,16 +201,39 @@ function OrdersPage({ fetchSummary }) {
 
     const handleSubmit = (e) => {
       e.preventDefault()
-      if (!customerName || !productName || !status || Number(totalAmount) <= 0) {
-        window.alert('Harap isi semua bidang yang diperlukan dan pastikan jumlahnya positif.')
+      if (!customerName || selectedProducts.length === 0) {
+        window.alert('Harap isi nama pelanggan dan pilih setidaknya satu produk.')
         return
       }
+
+      let totalCalculatedAmount = 0;
+      const productsToSubmit = [];
+
+      for (const item of selectedProducts) {
+        const product = productsList.find(p => String(p.id) === String(item.productId));
+
+        if (!product) {
+          window.alert('Mohon pilih produk yang valid untuk semua item.');
+          return;
+        }
+        if (item.quantity <= 0) {
+          window.alert(`Jumlah untuk produk ${product.name} harus lebih dari 0.`);
+          return;
+        }
+        if (product.available_stock < item.quantity) {
+          window.alert(`Stok tidak cukup untuk produk ${product.name}. Tersedia: ${product.available_stock}, Diminta: ${item.quantity}`);
+          return;
+        }
+        totalCalculatedAmount += product.price * item.quantity;
+        productsToSubmit.push({ product_id: product.id, quantity: item.quantity });
+      }
+
       onSubmit({
         ...order,
         customer_name: customerName,
-        product_name: productName,
         status,
-        total_amount: Number(totalAmount),
+        total_amount: totalCalculatedAmount,
+        products: productsToSubmit,
       }, isEditMode)
     }
 
@@ -224,25 +254,55 @@ function OrdersPage({ fetchSummary }) {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">Produk</label>
-              {productsLoading ? (
-                <p>Memuat produk...</p>
-              ) : productsError ? (
-                <p className="text-red-500">Error memuat produk: {productsError}</p>
-              ) : (
-                <select
-                  value={productName}
-                  onChange={e => setProductName(e.target.value)}
-                  className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
-                  required
-                >
-                  <option value="">Pilih Produk</option>
-                  {productsList.map(product => (
-                    <option key={product.id} value={product.name}>
-                      {product.name} (Stok: {product.stock})
-                    </option>
-                  ))}
-                </select>
-              )}
+              {selectedProducts.map((item, index) => (
+                <div key={index} className="flex items-center space-x-2 mb-2">
+                  {productsLoading ? (
+                    <p>Memuat produk...</p>
+                  ) : productsError ? (
+                    <p className="text-red-500">Error memuat produk: {productsError}</p>
+                  ) : (
+                    <select
+                      value={item.productId}
+                      onChange={e => handleProductChange(index, e.target.value)}
+                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                      required
+                    >
+                      <option value="">Pilih Produk</option>
+                      {productsList.map(product => (
+                        <option
+                          key={product.id}
+                          value={product.id}
+                          disabled={product.available_stock <= 0}
+                        >
+                          {product.name} (Stok: {product.available_stock}{product.available_stock <= 0 ? ' - Sold Out' : ''})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="number"
+                    value={item.quantity}
+                    onChange={e => handleQuantityChange(index, e.target.value)}
+                    className="mt-1 block w-20 border border-gray-300 rounded-md shadow-sm p-2"
+                    min="1"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveProductField(index)}
+                    className="px-2 py-1 bg-red-500 text-white rounded-md hover:bg-red-600"
+                  >
+                    X
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={handleAddProductField}
+                className="mt-2 px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600"
+              >
+                Tambah Produk Lain
+              </button>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">Status</label>
@@ -257,17 +317,7 @@ function OrdersPage({ fetchSummary }) {
                 ))}
               </select>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Total</label>
-              <input
-                type="number"
-                value={totalAmount}
-                onChange={e => setTotalAmount(e.target.value)}
-                className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
-                required
-                min="0"
-              />
-            </div>
+            {/* Remove Total Harga input as it will be calculated dynamically */}
             <div className="flex justify-end space-x-2">
               <button
                 type="button"
@@ -289,10 +339,11 @@ function OrdersPage({ fetchSummary }) {
     )
   }
 
-  const totalOrders = orders.length
-  const completedCount = orders.filter((o) => o.status === 'completed').length
-  const pendingCount = orders.filter((o) => o.status === 'pending').length
-  const cancelledCount = orders.filter((o) => o.status === 'cancelled').length
+  // No longer needed since summary data is passed as props from App.jsx
+  // const totalOrders = orders.length
+  // const completedCount = orders.filter((o) => o.status === 'completed').length
+  // const pendingCount = orders.filter((o) => o.status === 'pending').length
+  // const cancelledCount = orders.filter((o) => o.status === 'cancelled').length
 
   const filteredOrders = orders.filter((order) => {
     if (filterStatus === 'all') return true
@@ -301,46 +352,51 @@ function OrdersPage({ fetchSummary }) {
 
   return (
     <div className="max-w-7xl mx-auto space-y-8">
-      <div className="grid grid-cols-1 lg:grid-cols-[2fr,3fr] gap-6 items-stretch">
-        <div className="relative overflow-hidden rounded-2xl shadow bg-gradient-to-br from-pink-400 to-pink-600 text-white p-6 flex flex-col justify-between">
-          <div>
-            <h1 className="text-2xl font-bold mb-1">Orders Overview</h1>
-            <p className="text-sm text-pink-50">
-              Pantau pesanan masuk, status, dan pendapatan langsung dari satu tempat.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
-            <p className="text-xs text-gray-500 uppercase tracking-wide">Total Orders</p>
-            <h2 className="text-2xl font-bold mt-1">{orders.length}</h2>
-          </div>
-          <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
-            <p className="text-xs text-gray-500 uppercase tracking-wide">Completed</p>
-            <h2 className="text-2xl font-bold mt-1 text-green-600">{orders.filter((o) => o.status === 'completed').length}</h2>
-          </div>
-          <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
-            <p className="text-xs text-gray-500 uppercase tracking-wide">Pending</p>
-            <h2 className="text-2xl font-bold mt-1 text-yellow-500">{orders.filter((o) => o.status === 'pending').length}</h2>
-          </div>
-          <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
-            <p className="text-xs text-gray-500 uppercase tracking-wide">Cancelled</p>
-            <h2 className="text-2xl font-bold mt-1 text-red-500">{orders.filter((o) => o.status === 'cancelled').length}</h2>
+      <div className="relative overflow-hidden rounded-2xl shadow bg-gradient-to-br from-pink-400 to-pink-600 text-white p-6 flex flex-col justify-between">
+        <div>
+          <h1 className="text-2xl font-bold mb-1">Orders Overview</h1>
+          <p className="text-sm text-pink-50">
+            Pantau pesanan masuk, status, dan pendapatan langsung dari satu tempat.
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 mt-4">
+            <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
+              <p className="text-xs text-gray-500 uppercase tracking-wide">Daily Revenue</p>
+              <h2 className="text-2xl font-bold mt-1 text-blue-600">{new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(summary?.dailyRevenue || 0)}</h2>
+            </div>
+            <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
+              <p className="text-xs text-gray-500 uppercase tracking-wide">Monthly Revenue</p>
+              <h2 className="text-2xl font-bold mt-1 text-purple-600">{new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(summary?.monthlyRevenue || 0)}</h2>
+            </div>
+            <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
+              <p className="text-xs text-gray-500 uppercase tracking-wide">TOTAL ORDER</p>
+              <h2 className="text-2xl font-bold mt-1">{summary?.totalOrders || 0}</h2>
+            </div>
+            <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
+              <p className="text-xs text-gray-500 uppercase tracking-wide">COMPLETED</p>
+              <h2 className="text-2xl font-bold mt-1 text-green-600">{summary?.completedOrders || 0}</h2>
+            </div>
+            <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
+              <p className="text-xs text-gray-500 uppercase tracking-wide">PENDING</p>
+              <h2 className="text-2xl font-bold mt-1 text-yellow-500">{summary?.pendingOrders || 0}</h2>
+            </div>
+            <div className="p-4 bg-white rounded-xl shadow flex flex-col justify-between">
+              <p className="text-xs text-gray-500 uppercase tracking-wide">CANCELLED</p>
+              <h2 className="text-2xl font-bold mt-1 text-red-500">{summary?.cancelledOrders || 0}</h2>
+            </div>
           </div>
         </div>
       </div>
 
       <div className="bg-white rounded-xl shadow p-6 space-y-4">
-        {loading && (
+        {(loading || summaryLoading) && (
           <div className="text-xs md:text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
             Memuat data orders dari server...
           </div>
         )}
 
-        {error && (
+        {(error || summaryError) && (
           <div className="text-xs md:text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-            {error}
+            {error || summaryError}
           </div>
         )}
 
@@ -356,15 +412,15 @@ function OrdersPage({ fetchSummary }) {
 
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>
-            <h3 className="text-xl font-semibold">Latest Orders</h3>
-            <p className="text-xs text-gray-500">{orders.length} pesanan terbaru ditampilkan di sini.</p>
+            <h3 className="text-xl font-semibold">Pesanan Terbaru</h3>
+            <p className="text-xs text-gray-500">({orders.length}) pesanan terbaru ditampilkan di sini.</p>
           </div>
           <button
             type="button"
             onClick={handleAddOrder}
             className="px-4 py-2 bg-pink-500 hover:bg-pink-600 text-white rounded-lg"
           >
-            Add Order
+            Tambah Order
           </button>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <button
@@ -415,14 +471,14 @@ function OrdersPage({ fetchSummary }) {
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-gray-200 shadow-sm">
-          <table className="min-w-full divide-y divide-gray-200">
+          <table className="min-w-full lg:min-w-[1200px] divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Customer</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Product</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
-                <th scope="col" className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
+                <th scope="col" className="px-8 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Customer</th>
+                <th scope="col" className="px-8 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Product</th>
+                <th scope="col" className="px-8 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                <th scope="col" className="px-8 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total Harga</th>
+                <th scope="col" className="px-8 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
@@ -438,7 +494,17 @@ function OrdersPage({ fetchSummary }) {
                 return (
                   <tr key={order.id} className="border-b last:border-0">
                     <td className="py-3 px-3">{order.customer}</td>
-                    <td className="px-3">{order.product}</td>
+                    <td className="px-3">
+                      {order.products && order.products.length > 0 ? (
+                        <ul>
+                          {order.products.map((item, idx) => (
+                            <li key={idx}>{item.product_name} ({item.quantity})</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        order.product // Fallback for old order format
+                      )}
+                    </td>
                     <td className="px-3">
                       <span
                         className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${statusClass}`}
@@ -450,7 +516,13 @@ function OrdersPage({ fetchSummary }) {
                             : 'Completed'}
                       </span>
                     </td>
-                    <td className="px-3 font-medium">{order.total}</td>
+                    <td className="px-3 font-medium">
+                      {new Intl.NumberFormat('id-ID', {
+                        style: 'currency',
+                        currency: 'IDR',
+                        maximumFractionDigits: 0,
+                      }).format(order.total)}
+                    </td>
                     <td className="px-3 text-right">
                       <div className="flex flex-wrap gap-1 justify-end">
                         {order.status !== 'completed' && (

@@ -8,6 +8,13 @@ const {
   DB_NAME = 'stitch_dashboard',
 } = process.env
 
+console.log('Database Connection Details:');
+console.log(`Host: ${DB_HOST}`);
+console.log(`Port: ${DB_PORT}`);
+console.log(`User: ${DB_USER}`);
+console.log(`Password: ${DB_PASSWORD ? '*****' : ''}`); // Mask password
+console.log(`Database: ${DB_NAME}`);
+
 export const pool = mysql.createPool({
   host: DB_HOST,
   port: DB_PORT,

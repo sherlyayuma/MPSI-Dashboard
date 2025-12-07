@@ -1,14 +1,22 @@
 import React from 'react'
 
-function DashboardPage({ summary, loading, error }) {
+function DashboardPage({ summary, loading, error, bestSellingProducts, bestSellingProductsLoading, bestSellingProductsError }) {
   const totalOrders = summary?.totalOrders || 0
   const completedOrders = summary?.completedOrders || 0
   const pendingOrders = summary?.pendingOrders || 0
   const cancelledOrders = summary?.cancelledOrders || 0
   const revenue = summary?.revenue || 0
+  const dailyRevenue = summary?.dailyRevenue || 0
+  const monthlyRevenue = summary?.monthlyRevenue || 0
 
   const revenueDisplay = revenue
     ? revenue.toLocaleString('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
+    : 'Rp 0'
+  const dailyRevenueDisplay = dailyRevenue
+    ? dailyRevenue.toLocaleString('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
+    : 'Rp 0'
+  const monthlyRevenueDisplay = monthlyRevenue
+    ? monthlyRevenue.toLocaleString('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })
     : 'Rp 0'
 
   return (
@@ -57,8 +65,8 @@ function DashboardPage({ summary, loading, error }) {
           <p className="text-xs font-medium text-text-secondary-light uppercase tracking-wide">
             Active Products
           </p>
-          <h2 className="text-2xl font-bold mt-2">42</h2>
-          <p className="text-xs text-text-secondary-light mt-1">3 stok menipis</p>
+          <h2 className="text-2xl font-bold mt-2">{summary?.activeProducts || 0}</h2>
+          <p className="text-xs text-text-secondary-light mt-1">{summary?.lowStockProducts || 0} stok menipis</p>
         </div>
       </div>
       {pendingOrders > 0 && (
@@ -88,46 +96,38 @@ function DashboardPage({ summary, loading, error }) {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-background-light dark:bg-background-dark rounded-xl p-4 flex flex-col">
-              <img
-                src="https://i.pinimg.com/736x/ec/7e/7f/ec7e7fe513ac22ed53f912e1246b686b.jpg"
-                className="rounded-lg mb-3 h-32 object-cover"
-                alt="Bouquet Pink Pastel"
-              />
-              <h3 className="font-semibold text-text-primary-light dark:text-text-primary-dark">
-                Bouquet Pink Pastel
-              </h3>
-              <p className="text-xs text-text-secondary-light">12 pesanan minggu ini</p>
-              <p className="text-sm font-bold text-pink-primary mt-1">Rp 150.000</p>
+          {bestSellingProductsLoading ? (
+            <div className="text-xs md:text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+              Memuat produk terlaris...
             </div>
-
-            <div className="bg-background-light dark:bg-background-dark rounded-xl p-4 flex flex-col">
-              <img
-                src="https://giftr.my/cdn/shop/products/21_5f0a7683-c749-4acc-9fad-dee1daf1349d_grande.jpg?v=1624936362"
-                className="rounded-lg mb-3 h-32 object-cover"
-                alt="Bouquet Daisy White"
-              />
-              <h3 className="font-semibold text-text-primary-light dark:text-text-primary-dark">
-                Bouquet Daisy White
-              </h3>
-              <p className="text-xs text-text-secondary-light">9 pesanan minggu ini</p>
-              <p className="text-sm font-bold text-pink-primary mt-1">Rp 175.000</p>
+          ) : bestSellingProductsError ? (
+            <div className="text-xs md:text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              Error memuat produk terlaris: {bestSellingProductsError}
             </div>
-
-            <div className="bg-background-light dark:bg-background-dark rounded-xl p-4 flex flex-col">
-              <img
-                src="https://content2.flowwow-images.com/data/flowers/1000x1000/31/1752586164_25749531.jpg"
-                className="rounded-lg mb-3 h-32 object-cover"
-                alt="Bouquet Elegance Mix"
-              />
-              <h3 className="font-semibold text-text-primary-light dark:text-text-primary-dark">
-                Bouquet Elegance Mix
-              </h3>
-              <p className="text-xs text-text-secondary-light">7 pesanan minggu ini</p>
-              <p className="text-sm font-bold text-pink-primary mt-1">Rp 200.000</p>
+          ) : bestSellingProducts.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {bestSellingProducts.map((product) => (
+                <div key={product.id} className="bg-background-light dark:bg-background-dark rounded-xl p-4 flex flex-col">
+                  <img
+                    src={product.imageUrl || "https://via.placeholder.com/150"}
+                    className="rounded-lg mb-3 h-32 object-cover"
+                    alt={product.name}
+                  />
+                  <h3 className="font-semibold text-text-primary-light dark:text-text-primary-dark">
+                    {product.name}
+                  </h3>
+                  <p className="text-xs text-text-secondary-light">{product.order_count} pesanan minggu ini</p>
+                  <p className="text-sm font-bold text-pink-primary mt-1">
+                    {product.price.toLocaleString('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 })}
+                  </p>
+                </div>
+              ))}
             </div>
-          </div>
+          ) : (
+            <div className="text-xs md:text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+              Tidak ada produk terlaris untuk ditampilkan.
+            </div>
+          )}
         </div>
 
         <div className="bg-white dark:bg-container-dark rounded-xl shadow p-5 space-y-4">
